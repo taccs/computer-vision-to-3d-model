@@ -1,0 +1,4 @@
+build/
+snapshots/
+*_result.jpg
+.DS_Store
