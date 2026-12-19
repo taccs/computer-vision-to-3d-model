@@ -50,7 +50,7 @@ WebcamLens guessWebcamLens(cv::Size frameSize, float viewAngleDegrees) {
     return lens;
 }
 
-std::optional<HandInRoom> placeHandInRoom(const HandLandmarks& hand, const WebcamLens& lens) {
+bool placeHandInRoom(const HandLandmarks& hand, const WebcamLens& lens, HandInRoom& result) {
     const double f = lens.focalPixels;
 
     // The 42 equations as a table: A holds the numbers in front of
@@ -80,7 +80,7 @@ std::optional<HandInRoom> placeHandInRoom(const HandLandmarks& hand, const Webca
     // "more equations than unknowns" just fine.
     cv::Mat t;
     if (!cv::solve(A, b, t, cv::DECOMP_SVD)) {
-        return std::nullopt;
+        return false;
     }
 
     HandInRoom placed;
@@ -89,7 +89,7 @@ std::optional<HandInRoom> placeHandInRoom(const HandLandmarks& hand, const Webca
                               static_cast<float>(t.at<double>(1)),
                               static_cast<float>(t.at<double>(2)));
     if (placed.offset[2] < kClosestPossible) {
-        return std::nullopt;
+        return false;
     }
 
     // Move every joint by the offset, and check the fit: project each placed
@@ -100,11 +100,12 @@ std::optional<HandInRoom> placeHandInRoom(const HandLandmarks& hand, const Webca
         // cv::Vec3f(point) turns a cv::Point3f into a cv::Vec3f.
         placed.joints[i] = cv::Vec3f(hand.world[i]) + placed.offset;
         if (placed.joints[i][2] < kClosestPossible) {
-            return std::nullopt;
+            return false;
         }
         const cv::Point2f seen(hand.image[i].x, hand.image[i].y);
         totalMiss += static_cast<float>(cv::norm(lens.project(placed.joints[i]) - seen));
     }
     placed.fitErrorPixels = totalMiss / kNumHandJoints;
-    return placed;
+    result = placed;
+    return true;
 }

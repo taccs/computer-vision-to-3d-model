@@ -28,7 +28,6 @@
 #include <opencv2/core.hpp>
 
 #include <array>
-#include <optional>
 #include <vector>
 
 // One flat triangle in 3D (metres, room coordinates).
@@ -50,8 +49,8 @@ public:
     explicit Renderer3D(cv::Size panelSize);
 
     // Draw the room (floor, webcam) and the hand, if there is one.
-    // `lens` is used to draw the webcam's view cone and to match its zoom.
-    cv::Mat render(const std::optional<HandInRoom>& hand, const WebcamLens& lens);
+    // A null hand draws just the room. The lens sets the view cone and zoom.
+    cv::Mat render(const HandInRoom* hand, const WebcamLens& lens);
 
     // Mouse and keyboard. x and y are measured from the panel's top-left
     // corner. `event` and `flags` come straight from OpenCV's mouse callback.
@@ -80,7 +79,7 @@ private:
     void drawFloor();
     void drawShadow(const Mesh& handMesh);
     void drawWebcam(const WebcamLens& lens);
-    void drawCaptions(cv::Mat& panel, const std::optional<HandInRoom>& hand) const;
+    void drawCaptions(cv::Mat& panel, const HandInRoom* hand) const;
 
     cv::Size panelSize_;
     cv::Mat colour_;  // the picture being drawn (bigger than the panel, see kSupersample)

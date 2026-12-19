@@ -33,7 +33,6 @@
 #include <opencv2/dnn.hpp>
 
 #include <array>     // std::array: a list with a fixed length
-#include <optional>  // std::optional: "a value, or nothing"
 #include <string>
 #include <utility>   // std::pair
 #include <vector>
@@ -42,32 +41,10 @@
 constexpr int kNumHandJoints = 21;
 
 // The "bones": which pairs of joints to connect with a line to draw the hand.
-// `inline` lets this list live in a header that several .cpp files include.
-inline const std::array<std::pair<int, int>, 21> kHandBones = {{
-    {0, 1}, {1, 2}, {2, 3}, {3, 4},          // thumb
-    {0, 5}, {5, 6}, {6, 7}, {7, 8},          // index finger
-    {9, 10}, {10, 11}, {11, 12},             // middle finger
-    {13, 14}, {14, 15}, {15, 16},            // ring finger
-    {0, 17}, {17, 18}, {18, 19}, {19, 20},   // pinky
-    {5, 9}, {9, 13}, {13, 17},               // across the knuckles
-}};
+extern const std::array<std::pair<int, int>, 21> kHandBones;
 
-// One colour per finger, (Blue, Green, Red) like everywhere in OpenCV:
-// thumb, index, middle, ring, pinky. Used by the 2D skeleton (main.cpp) and
-// the 3D view's skeleton look (Renderer3D.cpp), so both match.
-inline const cv::Scalar kFingerColours[5] = {
-    cv::Scalar(60, 140, 255),   // thumb  - orange
-    cv::Scalar(60, 230, 230),   // index  - yellow
-    cv::Scalar(90, 220, 90),    // middle - green
-    cv::Scalar(240, 180, 60),   // ring   - blue
-    cv::Scalar(220, 90, 220),   // pinky  - purple
-};
-
-// Joint 0 is the wrist (white). Joints 1-4 are the thumb, 5-8 the index
-// finger, and so on: (joint - 1) / 4 gives 0..4 = which finger.
-inline cv::Scalar jointColour(int joint) {
-    return (joint == 0) ? cv::Scalar(255, 255, 255) : kFingerColours[(joint - 1) / 4];
-}
+// Joint 0 is white. The other joints are coloured by finger.
+cv::Scalar jointColour(int joint);
 
 // Everything the model tells us about one hand.
 struct HandLandmarks {
@@ -97,10 +74,8 @@ public:
     // scoreThreshold: below this "is it a hand?" score we report nothing.
     explicit HandLandmarker(const std::string& modelPath, float scoreThreshold = 0.8f);
 
-    // Find the 21 joints of the hand whose palm is `palm`.
-    // Returns std::nullopt ("nothing") if the model isn't sure there's a hand.
-    std::optional<HandLandmarks> estimate(const cv::Mat& frameBgr,
-                                          const PalmDetection& palm);
+    // Fill hand with 21 joints and return true when the model finds a hand.
+    bool estimate(const cv::Mat& frameBgr, const PalmDetection& palm, HandLandmarks& hand);
 
     // The 224x224 picture the model was given last time, so you can see
     // exactly what it looked at (main.cpp shows it in the corner).

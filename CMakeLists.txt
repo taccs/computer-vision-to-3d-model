@@ -3,9 +3,10 @@
 cmake_minimum_required(VERSION 3.20)
 project(hand_mesh LANGUAGES CXX)
 
-# Use modern C++ (C++17). It gives us things like `auto [a, b] = ...`.
-set(CMAKE_CXX_STANDARD 17)
+# Use C++11 with OpenCV 4. OpenCV 5 headers require C++17.
+set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Write build/compile_commands.json: a list of exactly how each file is
 # compiled. VS Code reads it so it knows where OpenCV's headers are.
@@ -24,9 +25,14 @@ endif()
 #   videoio   - the webcam
 #   highgui   - the on-screen window and keyboard input
 #   dnn       - running the trained neural network
-#   geometry  - turning/moving points (getRotationMatrix2D, invertAffineTransform).
-#               New in OpenCV 5: older tutorials say these are in imgproc.
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs videoio highgui dnn geometry)
+set(hand_mesh_opencv_components core imgproc imgcodecs videoio highgui dnn)
+find_package(OpenCV 4 QUIET COMPONENTS ${hand_mesh_opencv_components})
+if(NOT OpenCV_FOUND)
+  # Geometry is in imgproc in OpenCV 4 and a separate module in OpenCV 5.
+  find_package(OpenCV 5 REQUIRED COMPONENTS ${hand_mesh_opencv_components} geometry)
+  set(CMAKE_CXX_STANDARD 17)
+endif()
+message(STATUS "hand_box: OpenCV ${OpenCV_VERSION}, C++${CMAKE_CXX_STANDARD}")
 
 # Our program is called `hand_box` and is built from these source files.
 add_executable(hand_box

@@ -19,12 +19,44 @@
 // -----------------------------------------------------------------------------
 #include "HandLandmarker.h"
 
+#include <opencv2/core/version.hpp>
+#include <opencv2/imgproc.hpp>  // warpAffine, cvtColor, and affine transforms in OpenCV 4
+#if CV_VERSION_MAJOR >= 5
 #include <opencv2/geometry.hpp>  // getRotationMatrix2D, invertAffineTransform
-#include <opencv2/imgproc.hpp>   // warpAffine, cvtColor
+#endif
 
 #include <algorithm>  // std::min, std::max
 #include <cmath>      // std::atan2, std::sqrt
 #include <stdexcept>
+
+const std::array<std::pair<int, int>, 21> kHandBones = {{
+    {0, 1}, {1, 2}, {2, 3}, {3, 4},          // thumb
+    {0, 5}, {5, 6}, {6, 7}, {7, 8},          // index finger
+    {9, 10}, {10, 11}, {11, 12},             // middle finger
+    {13, 14}, {14, 15}, {15, 16},            // ring finger
+    {0, 17}, {17, 18}, {18, 19}, {19, 20},   // pinky
+    {5, 9}, {9, 13}, {13, 17},               // across the knuckles
+}};
+
+namespace {
+// One colour per finger, (Blue, Green, Red) like everywhere in OpenCV:
+// thumb, index, middle, ring, pinky. Used by the 2D skeleton (main.cpp) and
+// the 3D view's skeleton look (Renderer3D.cpp), so both match.
+const cv::Scalar kFingerColours[5] = {
+    cv::Scalar(60, 140, 255),   // thumb  - orange
+    cv::Scalar(60, 230, 230),   // index  - yellow
+    cv::Scalar(90, 220, 90),    // middle - green
+    cv::Scalar(240, 180, 60),   // ring   - blue
+    cv::Scalar(220, 90, 220),   // pinky  - purple
+};
+
+}  // namespace
+
+// Joint 0 is the wrist (white). Joints 1-4 are the thumb, 5-8 the index
+// finger, and so on: (joint - 1) / 4 gives 0..4 = which finger.
+cv::Scalar jointColour(int joint) {
+    return (joint == 0) ? cv::Scalar(255, 255, 255) : kFingerColours[(joint - 1) / 4];
+}
 
 HandLandmarker::HandLandmarker(const std::string& modelPath, float scoreThreshold)
     : scoreThreshold_(scoreThreshold) {
@@ -85,8 +117,8 @@ cv::Mat HandLandmarker::cropTransform(const PalmDetection& palm) const {
 }
 
 // --- Steps 2-4 -------------------------------------------------------------------
-std::optional<HandLandmarks> HandLandmarker::estimate(const cv::Mat& frameBgr,
-                                                      const PalmDetection& palm) {
+bool HandLandmarker::estimate(const cv::Mat& frameBgr, const PalmDetection& palm,
+                              HandLandmarks& hand) {
     // Step 2: cut out the turned square, 224x224. Anything outside the frame
     // comes out black.
     const cv::Mat frameToCrop = cropTransform(palm);
@@ -110,7 +142,7 @@ std::optional<HandLandmarks> HandLandmarker::estimate(const cv::Mat& frameBgr,
     const float* worldJoints = outputs[3].ptr<float>();
 
     if (score < scoreThreshold_) {
-        return std::nullopt;  // "no hand here"
+        return false;  // "no hand here"
     }
 
     // Step 4: the opposite transform takes crop pixels back to frame pixels.
@@ -125,7 +157,6 @@ std::optional<HandLandmarks> HandLandmarker::estimate(const cv::Mat& frameBgr,
     // Used to scale z, which is also measured in crop pixels.
     const double cropPixelSize = std::sqrt(a * a + b * b);
 
-    HandLandmarks hand;
     hand.score = score;
     hand.rightHandness = rightHandness;
     for (int i = 0; i < kNumHandJoints; ++i) {
@@ -146,5 +177,5 @@ std::optional<HandLandmarks> HandLandmarker::estimate(const cv::Mat& frameBgr,
                                     static_cast<float>((d * wx + e * wy) / cropPixelSize),
                                     wz);
     }
-    return hand;
+    return true;
 }

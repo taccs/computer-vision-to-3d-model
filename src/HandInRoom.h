@@ -31,7 +31,6 @@
 #include <opencv2/core.hpp>
 
 #include <array>
-#include <optional>
 
 // Our guess of the webcam's view angle, left edge to right edge, in degrees.
 // We can't ask the Mac for the real number, so this is a guess. If the 3D view
@@ -70,6 +69,5 @@ struct HandInRoom {
     bool isRightHand = false;
 };
 
-// Place the hand. Returns std::nullopt if the fit makes no sense (for
-// example it puts the hand behind the webcam).
-std::optional<HandInRoom> placeHandInRoom(const HandLandmarks& hand, const WebcamLens& lens);
+// Fill result and return true if the estimated position makes sense.
+bool placeHandInRoom(const HandLandmarks& hand, const WebcamLens& lens, HandInRoom& result);

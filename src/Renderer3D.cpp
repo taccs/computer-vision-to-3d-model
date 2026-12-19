@@ -17,7 +17,7 @@
 #include <opencv2/highgui.hpp>  // the EVENT_... mouse names
 #include <opencv2/imgproc.hpp>  // resize, putText, LineIterator
 
-#include <algorithm>  // std::min, std::max, std::clamp
+#include <algorithm>  // std::min, std::max
 #include <cmath>      // std::sin, std::cos, std::pow, std::floor, std::ceil
 #include <string>
 
@@ -246,7 +246,9 @@ Mesh buildHandMesh(const HandInRoom& hand, bool solidLook) {
         for (int i = 0; i < kNumHandJoints; ++i) {
             addSphere(mesh, joint[i], kSolidJointRadius[i], kClay);
         }
-        for (const auto& [from, to] : kHandBones) {
+        for (const auto& bone : kHandBones) {
+            const int from = bone.first;
+            const int to = bone.second;
             // Bones with both ends on the palm's outline are inside or along
             // the palm slab, which covers them already.
             if (isPalmJoint(from) && isPalmJoint(to)) {
@@ -258,7 +260,9 @@ Mesh buildHandMesh(const HandInRoom& hand, bool solidLook) {
         addPalm(mesh, hand, kClay);
     } else {
         // Like the 2D skeleton: each bone in the colour of its outer joint.
-        for (const auto& [from, to] : kHandBones) {
+        for (const auto& bone : kHandBones) {
+            const int from = bone.first;
+            const int to = bone.second;
             addTube(mesh, joint[from], joint[to], kStickRadius, kStickRadius,
                     toVec3b(jointColour(to)));
         }
@@ -329,8 +333,8 @@ Renderer3D::Renderer3D(cv::Size panelSize) : panelSize_(panelSize) {
 
 void Renderer3D::setView(float yawDegrees, float pitchDegrees, float distance) {
     yawDegrees_ = yawDegrees;
-    pitchDegrees_ = std::clamp(pitchDegrees, kMinPitch, kMaxPitch);
-    distance_ = std::clamp(distance, kMinDistance, kMaxDistance);
+    pitchDegrees_ = std::max(kMinPitch, std::min(pitchDegrees, kMaxPitch));
+    distance_ = std::max(kMinDistance, std::min(distance, kMaxDistance));
 }
 
 void Renderer3D::setSolidLook(bool solid) {
@@ -513,7 +517,8 @@ void Renderer3D::drawLine(cv::Vec3f from, cv::Vec3f to, const cv::Vec3b& colour,
         // 1/z like in fillTriangle.
         float t = 0.0f;
         if (lengthSquared > 0) {
-            t = std::clamp((cv::Point2f(p) - start).dot(lineVector) / lengthSquared, 0.0f, 1.0f);
+            const float fraction = (cv::Point2f(p) - start).dot(lineVector) / lengthSquared;
+            t = std::max(0.0f, std::min(fraction, 1.0f));
         }
         const float nearness = (1.0f - t) / a[2] + t / b[2];
 
@@ -628,7 +633,7 @@ void Renderer3D::drawWebcam(const WebcamLens& lens) {
     }
 }
 
-void Renderer3D::drawCaptions(cv::Mat& panel, const std::optional<HandInRoom>& hand) const {
+void Renderer3D::drawCaptions(cv::Mat& panel, const HandInRoom* hand) const {
     // Text with a dark copy 1 pixel down-right behind it (a "drop shadow"),
     // so it reads on any background. (Not a thicker dark copy: in OpenCV 5,
     // thicker text is BOLD text, which is wider and pokes out at the end.)
@@ -666,7 +671,7 @@ void Renderer3D::drawCaptions(cv::Mat& panel, const std::optional<HandInRoom>& h
 // EVERY FRAME
 // ================================================================================
 
-cv::Mat Renderer3D::render(const std::optional<HandInRoom>& hand, const WebcamLens& lens) {
+cv::Mat Renderer3D::render(const HandInRoom* hand, const WebcamLens& lens) {
     if (autoSpin_ && !dragging_) {
         yawDegrees_ += kSpinDegreesPerFrame;
     }

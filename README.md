@@ -8,14 +8,20 @@ Step 3 (tracking + smoothing) is yours to write.
 
 ## Build and run
 
-From the repository root, with CMake 3.20 or later, a C++17 compiler, and
-OpenCV 5 with the DNN and geometry modules installed:
+From the repository root, with CMake 3.20 or later and OpenCV 4.14 (including
+the DNN, HighGUI, and Video I/O modules), build in C++11 mode:
 
 ```bash
 cmake -S . -B build          # once (or after CMakeLists.txt changes): writes build/
 cmake --build build          # every time you change code: compile
 ./build/hand_box             # run with the Mac's camera
 ```
+
+If CMake cannot locate OpenCV 4, pass
+`-DOpenCV_DIR=/path/to/lib/cmake/opencv4` at configure time. Check for
+`hand_box: OpenCV 4.14.0, C++11` in the configure output. CMake also supports
+OpenCV 5 for local development and uses C++17 when it finds only that version.
+Use a separate build directory when switching OpenCV installations.
 
 Keys in the window: **Q** quit, **S** snapshot (saved in `snapshots/`),
 **D** show/hide details: the yellow palm box and its 7 points, and in the top
@@ -128,11 +134,11 @@ precise.
 - **`const` and `&` (reference)**: "use the original, don't copy it, don't change it". `detect(const cv::Mat& frameBgr)`.
 - **`std::vector<T>`**: a growable list. Used for palms, boxes, scores.
 - **`std::array<T, N>`**: a list with a fixed length N. The 21 joints in `HandLandmarks`.
-- **`std::optional<T>`**: "a T, or nothing". What `HandLandmarker::estimate` returns; `if (hand)` checks, `hand->score` reads.
+- **Output reference**: `HandLandmarker::estimate` fills a `HandLandmarks` object passed by reference and returns whether it found a hand.
 - **`cv::Mat`**: OpenCV's image (really any grid of numbers). Everywhere.
 - **Pointers (`const float*`)**: the address of some numbers in memory. Reading the networks' outputs.
 - **Lambda (`[&](...) { ... }`)**: a small inline function. `toFramePixels` in `detect()`, `at` in `drawSkeleton`.
-- **Structured bindings (`auto [from, to] = pair`)**: unpack a pair into two names. Drawing bones in `drawSkeleton`.
+- **`std::pair`**: two values grouped together. Each bone in `drawSkeleton` uses the pair's `first` and `second` joints.
 - **`try` / `catch` / `throw`**: error handling. `main()` and the constructors.
 - **`cv::Vec3f` and `cv::Matx33f`**: a 3D vector and a 3×3 matrix that do maths: `a + b`, `2.0f * a`, `a.dot(b)`, `a.cross(b)`, `matrix * a`. All over `Renderer3D.cpp`.
 - **`using Mesh = std::vector<Triangle>;`**: a nickname for a type. `Renderer3D.h`.

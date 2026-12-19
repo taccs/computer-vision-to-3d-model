@@ -28,21 +28,17 @@
 #include "PalmDetector.h"
 #include "Renderer3D.h"
 
+#include <opencv2/core/utils/filesystem.hpp>  // snapshot directory
 #include <opencv2/highgui.hpp>    // windows, keyboard
 #include <opencv2/imgcodecs.hpp>  // imread / imwrite
 #include <opencv2/imgproc.hpp>    // drawing
 #include <opencv2/videoio.hpp>    // webcam
 
-#include <algorithm>   // std::clamp, std::min, std::max
+#include <algorithm>   // std::min, std::max
 #include <chrono>      // timestamps for snapshot names
-#include <filesystem>  // creating folders, building file names
 #include <iostream>    // std::cout (print to the terminal)
-#include <optional>
 #include <string>
 #include <vector>
-
-// `namespace fs = ...` is a nickname so we can type fs:: instead of std::filesystem::
-namespace fs = std::filesystem;
 
 // Things only this file uses go in an "anonymous namespace": it keeps their
 // names private to main.cpp.
@@ -114,16 +110,15 @@ void drawSkeleton(cv::Mat& image, const HandLandmarks& hand) {
     };
 
     // Bones first, so the joint dots sit on top of them.
-    // `const auto& [from, to]` unpacks each pair into two names.
-    for (const auto& [from, to] : kHandBones) {
-        cv::line(image, at(from), at(to), jointColour(to), 3, cv::LINE_AA);
+    for (const auto& bone : kHandBones) {
+        cv::line(image, at(bone.first), at(bone.second), jointColour(bone.second), 3, cv::LINE_AA);
     }
 
     // Joints. Size shows DEPTH: z < 0 means closer to the camera than the
-    // wrist, so draw it bigger. std::clamp keeps the radius between 3 and 12.
+    // wrist, so draw it bigger. Keep the radius between 3 and 12.
     for (int i = 0; i < kNumHandJoints; ++i) {
         const float z = hand.image[i].z;
-        const int radius = static_cast<int>(std::clamp(6.0f - z / 12.0f, 3.0f, 12.0f));
+        const int radius = static_cast<int>(std::max(3.0f, std::min(6.0f - z / 12.0f, 12.0f)));
         cv::circle(image, at(i), radius, jointColour(i), cv::FILLED, cv::LINE_AA);
         cv::circle(image, at(i), radius, cv::Scalar(0, 0, 0), 1, cv::LINE_AA);
     }
@@ -141,38 +136,34 @@ void drawCropPreview(cv::Mat& image, const cv::Mat& crop) {
 }
 
 // The whole per-frame job: palm -> joints -> drawing.
-// Returns the hand's joints, or std::nullopt if there was no hand.
-std::optional<HandLandmarks> processFrame(PalmDetector& palmDetector,
-                                          HandLandmarker& landmarker, cv::Mat& frame,
-                                          bool showDetails) {
+// Fills hand and returns true when there is a hand to draw.
+bool processFrame(PalmDetector& palmDetector, HandLandmarker& landmarker, cv::Mat& frame,
+                  bool showDetails, HandLandmarks& hand) {
     const std::vector<PalmDetection> palms = palmDetector.detect(frame);
     if (palms.empty()) {
-        return std::nullopt;
+        return false;
     }
     // We only want ONE hand: use the most confident palm.
     const PalmDetection& palm = palms[0];
 
-    // `estimate` returns an std::optional: either a HandLandmarks, or
-    // nothing. `if (hand)` asks "did we get one?", and `*hand` / `hand->`
-    // reach the value inside.
-    const std::optional<HandLandmarks> hand = landmarker.estimate(frame, palm);
+    const bool foundHand = landmarker.estimate(frame, palm, hand);
 
     if (showDetails) {
         drawPalmDetails(frame, palm);
         drawCropPreview(frame, landmarker.lastCrop());
     }
-    if (!hand) {
-        return std::nullopt;  // a palm-ish thing, but the joint model said "not a hand"
+    if (!foundHand) {
+        return false;  // a palm-ish thing, but the joint model said "not a hand"
     }
 
-    drawSkeleton(frame, *hand);
-    const cv::Rect box = handBoxFromJoints(*hand, frame.size());
+    drawSkeleton(frame, hand);
+    const cv::Rect box = handBoxFromJoints(hand, frame.size());
     cv::rectangle(frame, box, kGreen, 2);
     drawLabel(frame,
-              cv::format("%s hand %.0f%%", hand->isRightHand() ? "right" : "left",
-                         hand->score * 100),
+              cv::format("%s hand %.0f%%", hand.isRightHand() ? "right" : "left",
+                         hand.score * 100),
               box.tl(), kGreen);
-    return hand;
+    return true;
 }
 
 // Put the camera picture (shrunk to kViewHeight tall) and the 3D panel side
@@ -187,15 +178,6 @@ cv::Mat sideBySide(const cv::Mat& frame, const cv::Mat& panel) {
     return canvas;
 }
 
-// Where the hand is in the room, if there is a hand.
-std::optional<HandInRoom> placeIfFound(const std::optional<HandLandmarks>& hand,
-                                       const WebcamLens& lens) {
-    if (!hand) {
-        return std::nullopt;
-    }
-    return placeHandInRoom(*hand, lens);
-}
-
 // --- Photo mode ----------------------------------------------------------------
 int runOnImage(PalmDetector& palmDetector, HandLandmarker& landmarker,
                const std::string& imagePath) {
@@ -207,17 +189,17 @@ int runOnImage(PalmDetector& palmDetector, HandLandmarker& landmarker,
 
     // Find (and draw) the hand, then print what the models found, so we can
     // check them without a camera.
-    const std::optional<HandLandmarks> hand =
-        processFrame(palmDetector, landmarker, image, /*showDetails=*/true);
-    if (hand) {
-        std::cout << "Hand score " << hand->score << ", right-handness "
-                  << hand->rightHandness << "\n";
+    HandLandmarks hand;
+    const bool foundHand = processFrame(palmDetector, landmarker, image, /*showDetails=*/true, hand);
+    if (foundHand) {
+        std::cout << "Hand score " << hand.score << ", right-handness "
+                  << hand.rightHandness << "\n";
         const int show[] = {0, 4, 8, 12, 16, 20};  // wrist + fingertips
         const char* names[] = {"wrist", "thumb tip", "index tip",
                                "middle tip", "ring tip", "pinky tip"};
         for (int k = 0; k < 6; ++k) {
-            const cv::Point3f& p = hand->image[show[k]];
-            const cv::Point3f& w = hand->world[show[k]];
+            const cv::Point3f& p = hand.image[show[k]];
+            const cv::Point3f& w = hand.world[show[k]];
             std::cout << cv::format("  %-10s picture (%6.1f, %6.1f, z %6.1f)"
                                     "   world (%6.3f, %6.3f, %6.3f) m\n",
                                     names[k], p.x, p.y, p.z, w.x, w.y, w.z);
@@ -228,33 +210,40 @@ int runOnImage(PalmDetector& palmDetector, HandLandmarker& landmarker,
 
     // Place the hand in the room.
     const WebcamLens lens = guessWebcamLens(image.size());
-    const std::optional<HandInRoom> placed = placeIfFound(hand, lens);
+    HandInRoom location;
+    const bool placed = foundHand && placeHandInRoom(hand, lens, location);
+    const HandInRoom* visibleHand = placed ? &location : nullptr;
     if (placed) {
-        const cv::Vec3f& t = placed->offset;
+        const cv::Vec3f& t = location.offset;
         std::cout << cv::format("Hand in the room: %+.1f cm right, %+.1f cm down, %.1f cm out "
                                 "(%.0f cm away); joints fit to %.1f px\n",
                                 t[0] * 100, t[1] * 100, t[2] * 100, cv::norm(t) * 100,
-                                placed->fitErrorPixels);
+                                location.fitErrorPixels);
     }
 
     // The 3D view, timed with OpenCV's stopwatch.
     Renderer3D renderer(cv::Size(kPanelWidth, kViewHeight));
     cv::TickMeter timer;
     timer.start();
-    const cv::Mat panel = renderer.render(placed, lens);
+    const cv::Mat panel = renderer.render(visibleHand, lens);
     timer.stop();
     std::cout << cv::format("3D view drawn in %.1f ms\n", timer.getTimeMilli());
 
-    const fs::path in(imagePath);
-    const fs::path out = in.parent_path() / (in.stem().string() + "_result.jpg");
-    cv::imwrite(out.string(), sideBySide(image, panel));
+    // Remove only an extension in the file name, preserving the directory.
+    const size_t separator = imagePath.find_last_of("/\\");
+    const size_t filenameStart = separator == std::string::npos ? 0 : separator + 1;
+    const size_t dot = imagePath.find_last_of('.');
+    const std::string outputStem =
+        dot != std::string::npos && dot > filenameStart ? imagePath.substr(0, dot) : imagePath;
+    const std::string out = outputStem + "_result.jpg";
+    cv::imwrite(out, sideBySide(image, panel));
     std::cout << "Saved " << out << "\n";
 
     // The same hand from 4 angles, and in the skeleton look, side by side:
     // proof it really is 3D.
     std::vector<cv::Mat> pictures;
     auto snap = [&](const char* name) {
-        cv::Mat picture = renderer.render(placed, lens);
+        cv::Mat picture = renderer.render(visibleHand, lens);
         drawLabel(picture, name, cv::Point(10, 80), kWhite);
         pictures.push_back(picture);
     };
@@ -271,8 +260,8 @@ int runOnImage(PalmDetector& palmDetector, HandLandmarker& landmarker,
     snap("skeleton look");
     cv::Mat strip;
     cv::hconcat(pictures, strip);
-    const fs::path viewsOut = in.parent_path() / (in.stem().string() + "_3d_views.jpg");
-    cv::imwrite(viewsOut.string(), strip);
+    const std::string viewsOut = outputStem + "_3d_views.jpg";
+    cv::imwrite(viewsOut, strip);
     std::cout << "Saved " << viewsOut << "\n";
     return 0;
 }
@@ -343,16 +332,18 @@ int runOnWebcam(PalmDetector& palmDetector, HandLandmarker& landmarker, int came
         // it's what the joint model's left/right guess expects.
         cv::flip(frame, frame, 1);
 
-        const std::optional<HandLandmarks> hand =
-            processFrame(palmDetector, landmarker, frame, showDetails);
-        if (!hand) {
+        HandLandmarks hand;
+        const bool foundHand = processFrame(palmDetector, landmarker, frame, showDetails, hand);
+        if (!foundHand) {
             drawLabel(frame, "no hand", cv::Point(10, 60), kWhite);
         }
 
         // Step 4: put the hand in the room, draw it in 3D, glue the two views
         // together.
         const WebcamLens lens = guessWebcamLens(frame.size());
-        const cv::Mat panel = renderer.render(placeIfFound(hand, lens), lens);
+        HandInRoom location;
+        const bool placed = foundHand && placeHandInRoom(hand, lens, location);
+        const cv::Mat panel = renderer.render(placed ? &location : nullptr, lens);
 
         timer.stop();
         // Smooth the FPS number so it doesn't flicker: 90% old, 10% new.
@@ -375,11 +366,14 @@ int runOnWebcam(PalmDetector& palmDetector, HandLandmarker& landmarker, int came
         }
         renderer.handleKey(key);  // R, C, A, M, +, - (ignores the others)
         if (key == 's' || key == 'S') {
-            fs::create_directories("snapshots");
+            if (!cv::utils::fs::createDirectories("snapshots")) {
+                std::cerr << "Could not create the snapshots directory.\n";
+                continue;
+            }
             const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
             const std::string path = "snapshots/snap_" + std::to_string(stamp) + ".jpg";
             cv::imwrite(path, canvas);
-            std::cout << "Saved " << fs::absolute(path) << "\n";
+            std::cout << "Saved " << cv::utils::fs::join(cv::utils::fs::getcwd(), path) << "\n";
         }
         // Closing the window with its red button also quits.
         if (cv::getWindowProperty(kWindowName, cv::WND_PROP_VISIBLE) < 1) {
